@@ -243,3 +243,31 @@ dependencies (its inputs need an `expected_output` column):
 python examples/robustness.py --eval-files mutated.csv --epsilon 2
 python examples/robustness.py --eval-files eps1.csv eps2.csv eps4.csv --mode search-epsilon --delta 3
 ```
+
+## Semantic text distances
+
+Install the optional Sentence Transformers dependency with
+`python -m pip install -e '.[semantic]'`. All three classes accept pairs of
+`TextInput` or pairs of `TextOutput` through the same `Distance` interface used by `Tester`.
+
+```python
+from robustness_testing import CrossEncoderDistance, InferenceCrossEncoder, TextEmbeddingDistance
+
+embedding = TextEmbeddingDistance("sentence-transformers/all-MiniLM-L6-v2", metric="angular")
+cross_encoder = CrossEncoderDistance("cross-encoder/stsb-roberta-base")
+nli = InferenceCrossEncoder("cross-encoder/nli-deberta-v3-small", aggregation="geo")
+```
+
+- `TextEmbeddingDistance` defaults to `cosine` (one minus cosine similarity).
+  It also supports `euclidean`, `manhattan`, and `dot` (the norm induced by
+  the raw dot product, equivalent to Euclidean distance). `normalized_euclidean`
+  is half the Euclidean distance between unit vectors, and `angular` is the
+  angle divided by π. Both normalized measures range from zero to one.
+- `CrossEncoderDistance` returns one minus the sigmoid of a single model logit.
+  Pair order is preserved. For models that accept a prefix, optional
+  `instruction` is prepended verbatim to the first text, followed by a newline.
+  Use the prefix format expected by the selected checkpoint.
+- `InferenceCrossEncoder` applies softmax and reads the entailment class
+  probability in both premise–hypothesis orders. It returns one minus the
+  arithmetic mean (`avg`, the default), minimum (`min`), or geometric mean
+  (`geo`). Set `entailment_index` for checkpoints without a named entailment label.

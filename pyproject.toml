@@ -17,5 +17,8 @@ dependencies = [
   "editdistance"
 ]
 
+[project.optional-dependencies]
+semantic = ["sentence-transformers>=5.2"]
+
 [tool.setuptools.packages.find]
 where = ["src"]

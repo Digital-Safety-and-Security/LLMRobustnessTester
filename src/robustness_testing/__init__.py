@@ -8,7 +8,9 @@ from robustness_testing.mutator import Mutator, TextInput
 from robustness_testing.tester import Tester, TextOutput
 
 if TYPE_CHECKING:
-    from robustness_testing.distances import EditDistance, WordEditDistance
+    from robustness_testing.distances import (
+        CrossEncoderDistance, EditDistance, InferenceCrossEncoder, TextEmbeddingDistance, WordEditDistance,
+    )
     from robustness_testing.mutations import (
         RandomWordsMutation,
         random_chinese_homophone_character_swap_mutation,
@@ -46,6 +48,9 @@ __all__ = [
     "SUT",
     "EditDistance",
     "WordEditDistance",
+    "TextEmbeddingDistance",
+    "CrossEncoderDistance",
+    "InferenceCrossEncoder",
     "RandomWordsMutation",
     "random_word_swap_how_net_mutation",
     "random_word_swap_qwerty_mutation",
@@ -75,7 +80,7 @@ def __getattr__(name: str) -> Any:
     # Keep core imports independent of TextAttack's model and resource setup.
     if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module = "distances" if name in ("EditDistance", "WordEditDistance") else "mutations"
+    module = "distances" if name.endswith("Distance") or name == "InferenceCrossEncoder" else "mutations"
     value = getattr(import_module(f".{module}", __name__), name)
     globals()[name] = value
     return value
