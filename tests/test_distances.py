@@ -50,15 +50,18 @@ class SemanticDistanceTests(unittest.TestCase):
                 TextEmbeddingDistance(metric="invalid")
 
     def test_cross_encoder_instruction_and_scalar_logit(self):
-        model = Mock(config=SimpleNamespace(num_labels=1))
+        model = Mock(num_labels=1, config=SimpleNamespace(num_labels=2))
         model.predict.side_effect = lambda pairs, activation_fn, **kwargs: activation_fn(torch.tensor([math.log(3)]))
         factory = Mock(return_value=model)
         with patch.dict(sys.modules, {"sentence_transformers": SimpleNamespace(CrossEncoder=factory)}):
             distance = CrossEncoderDistance("custom-cross-encoder", instruction="Compare these texts")
             self.assertAlmostEqual(distance(self.left, self.right), 0.25, delta=1e-6)
             factory.assert_called_once_with("custom-cross-encoder")
-            self.assertEqual(model.predict.call_args.args[0], [("Compare these texts\nleft", "right")])
-            model.config.num_labels = 3
+            self.assertEqual(model.predict.call_args.args[0], [("left", "right")])
+            self.assertEqual(model.predict.call_args.kwargs["prompt"], "Compare these texts")
+            self.assertAlmostEqual(CrossEncoderDistance()(self.left, self.right), 0.25, delta=1e-6)
+            self.assertIsNone(model.predict.call_args.kwargs["prompt"])
+            model.num_labels = 3
             with self.assertRaisesRegex(ValueError, "single-logit"):
                 distance(self.left, self.right)
 

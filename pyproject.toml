@@ -18,7 +18,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-semantic = ["sentence-transformers>=5.2"]
+# TextAttack's Flair dependency requires Transformers 4.x.
+semantic = ["sentence-transformers>=5.7,<6", "transformers<5"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -264,9 +264,9 @@ nli = InferenceCrossEncoder("cross-encoder/nli-deberta-v3-small", aggregation="g
   is half the Euclidean distance between unit vectors, and `angular` is the
   angle divided by π. Both normalized measures range from zero to one.
 - `CrossEncoderDistance` returns one minus the sigmoid of a single model logit.
-  Pair order is preserved. For models that accept a prefix, optional
-  `instruction` is prepended verbatim to the first text, followed by a newline.
-  Use the prefix format expected by the selected checkpoint.
+  Pair order is preserved. Pass `instruction` to override the checkpoint's
+  default prompt via `CrossEncoder.predict(prompt=...)`. Omit it to use the
+  checkpoint's default.
 - `InferenceCrossEncoder` applies softmax and reads the entailment class
   probability in both premise–hypothesis orders. It returns one minus the
   arithmetic mean (`avg`, the default), minimum (`min`), or geometric mean

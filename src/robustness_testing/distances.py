@@ -65,10 +65,7 @@ class CrossEncoderDistance(Distance[RobustnessObject[str]]):
         self.instruction = instruction
 
     def _predict(self, pairs: list[tuple[str, str]], **kwargs):
-        if self.instruction:
-            # shortcut: 5.2 lacks native CrossEncoder prompts. Use predict(prompt=...) once the minimum version supports it.
-            pairs = [(f"{self.instruction}\n{first}", second) for first, second in pairs]
-        return self.model.predict(pairs, show_progress_bar=False, **kwargs)
+        return self.model.predict(pairs, prompt=self.instruction, show_progress_bar=False, **kwargs)
 
     @staticmethod
     def _complement(score: float) -> float:
@@ -79,7 +76,7 @@ class CrossEncoderDistance(Distance[RobustnessObject[str]]):
     def distance(self, left: RobustnessObject[str], right: RobustnessObject[str]) -> float:
         from torch.nn import Sigmoid
 
-        if self.model.config.num_labels != 1:
+        if self.model.num_labels != 1:
             raise ValueError("CrossEncoderDistance requires a single-logit model")
         scores = self._predict([(left.value, right.value)], activation_fn=Sigmoid())
         return self._complement(float(scores[0]))
