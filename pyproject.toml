@@ -13,7 +13,7 @@ authors = [
 ]
 license = { text = "MIT" }
 dependencies = [
-  "textattack>=0.3.0",
+  "textattack>=0.3.11",
   "editdistance"
 ]
 

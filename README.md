@@ -129,6 +129,10 @@ Use `--input-column text` for a differently named source column. TextAttack
 resources are loaded only when its mutation is invoked. `Mutator` itself uses
 only the standard library and does not import TextAttack or pandas.
 
+Use `--transformation` with `WordSwapInvisibleCharacters`,
+`WordSwapHomoglyphSwap`, `WordSwapDeletions`, or `WordSwapReorderings` to sample
+one replacement per selected word while preserving the original whitespace.
+
 `examples/mutate_single.py` demonstrates mutating one `TextInput` directly. It
 creates a `WordEditDistance` and `RandomWordsMutation`, applies a TextAttack
 transformation within epsilon 3, and prints the original and mutated text. This

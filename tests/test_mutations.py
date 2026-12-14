@@ -1,6 +1,6 @@
 import importlib.util
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -50,6 +50,24 @@ class MutationPresetTests(unittest.TestCase):
         constructed.assert_called_once_with()
         instance = Swap()
         self.assertIs(self.module.RandomWordsMutation(instance).transformation, instance)
+
+    def test_differential_swaps_keep_original_word_boundaries(self):
+        from robustness_testing import TextInput
+
+        class Swap:
+            def __call__(self, word):
+                return [SimpleNamespace(text=word[0] + "\u200b" + word[1:])]
+
+        modules = {
+            "textattack.shared": Mock(AttackedText=str),
+            "textattack.transformations": Mock(WordSwapDifferentialEvolution=Swap),
+        }
+        source = TextInput("  alarm\tactive!\n")
+        mutation = self.module.RandomWordsMutation(Swap)
+        with patch.object(self.module, "import_module", side_effect=modules.__getitem__):
+            result = mutation(source, epsilon=2)
+        self.assertEqual(result.value, "  a\u200blarm\ta\u200bctive!\n")
+        self.assertEqual(mutation.distance(source, result), 2)
 
     def test_gradient_factory_passes_the_callers_model(self):
         model = object()
