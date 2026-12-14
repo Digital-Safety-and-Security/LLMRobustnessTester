@@ -23,6 +23,7 @@ class MutationPresetTests(unittest.TestCase):
         class AttackedText:
             def __init__(self, text):
                 self.text = text
+                self.words = text.split()
 
         shared = ModuleType("textattack.shared")
         shared.AttackedText = AttackedText
@@ -68,6 +69,32 @@ class MutationPresetTests(unittest.TestCase):
             result = mutation(source, epsilon=2)
         self.assertEqual(result.value, "  a\u200blarm\ta\u200bctive!\n")
         self.assertEqual(mutation.distance(source, result), 2)
+
+    def test_single_mutation_samples_one_path_through_replacements(self):
+        from robustness_testing import TextInput
+
+        def attack_text(text):
+            return SimpleNamespace(text=text, words=text.split())
+
+        def replacements(text, indices_to_modify):
+            index, = indices_to_modify
+            words = text.words.copy()
+            results = []
+            for value in ("replacement", "alternative"):
+                words[index] = value
+                results.append(attack_text(" ".join(words)))
+            return results
+
+        swap = Mock(side_effect=replacements)
+        modules = {"textattack.shared": SimpleNamespace(AttackedText=attack_text),
+                   "textattack.transformations": ModuleType("textattack.transformations")}
+        source = TextInput("one two three four")
+        with patch.object(self.module, "import_module", side_effect=modules.__getitem__):
+            mutation = self.module.RandomWordsMutation(swap)
+            result = mutation(source, epsilon=4)
+            self.assertEqual(swap.call_count, 4)
+            self.assertEqual(len(mutation.mutate_multiple(source, epsilon=4)), 16)
+        self.assertEqual(mutation.distance(source, result), 4)
 
     def test_gradient_factory_passes_the_callers_model(self):
         model = object()

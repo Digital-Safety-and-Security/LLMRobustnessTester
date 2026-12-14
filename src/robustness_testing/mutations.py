@@ -49,7 +49,13 @@ class RandomWordsMutation(Mutation):
             return fallback
 
     def mutate_multiple(self, source: Input[str], epsilon: float) -> list[Input[str]]:
-        """Return a mutated string in which at most ``epsilon`` words have been changed from ``source``."""
+        """Return mutations changing up to ``epsilon`` words in ``source``."""
+        return self._mutate_words(source, epsilon, sample_one=False)
+
+    def mutate(self, source: Input[str], epsilon: float) -> Input[str]:
+        return self._mutate_words(source, epsilon, sample_one=True)[0]
+
+    def _mutate_words(self, source, epsilon, *, sample_one):
         attacked_text = import_module("textattack.shared").AttackedText
         num_swaps = int(epsilon)
         assert float(num_swaps) - epsilon == 0.0, f"epsilon must be an integer, got {epsilon}"
@@ -69,22 +75,22 @@ class RandomWordsMutation(Mutation):
                     parts[i] = random.choice(replacements).text
             return [make_input("".join(parts))]
 
-        words = source.value.split()
+        words = attacked_text(source.value).words
         indices = random.sample(range(len(words)), min(num_swaps, len(words)))
-        print(f"Mutating words at indices: {indices}")
         current_sentences = [source.value]
-        # We need a loop because TextAttack transformations only change one index at a time
-        for i in indices:
-            print(f"Word to mutate: {words[i]} (index {i})")
+        # Right-to-left edits keep earlier TextAttack token indices stable.
+        for i in sorted(indices, reverse=True):
             new_sentences = []
             for current_sentence in current_sentences:
                 at = attacked_text(current_sentence)
                 transformed_texts = transformation(at, indices_to_modify=[i])
-                if len(transformed_texts) > 0:
+                if transformed_texts and sample_one:
+                    # Sampling one path avoids a Cartesian product at larger epsilon values.
+                    new_sentences.append(random.choice(transformed_texts).text)
+                elif transformed_texts:
                     new_sentences.extend([t.text for t in transformed_texts])
                 else:
                     new_sentences.append(current_sentence)
-            print("Obtained mutations:", new_sentences)
             current_sentences = new_sentences
 
         return [make_input(sentence) for sentence in current_sentences]

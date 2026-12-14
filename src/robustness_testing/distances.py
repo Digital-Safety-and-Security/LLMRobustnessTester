@@ -21,7 +21,7 @@ class WordEditDistance(Distance):
 class TextEmbeddingDistance(Distance[RobustnessObject[str]]):
     """Compare two texts with a Sentence Transformer and a selected metric."""
 
-    def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2", metric: str = "cosine") -> None:
+    def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2", metric: str = "cosine", **model_options) -> None:
         similarity = {
             "cosine": "cosine", "dot": "dot", "euclidean": "euclidean", "manhattan": "manhattan",
             "normalized_euclidean": "euclidean", "angular": "cosine",
@@ -31,7 +31,7 @@ class TextEmbeddingDistance(Distance[RobustnessObject[str]]):
         from sentence_transformers import SentenceTransformer
 
         self.metric = metric
-        self.model = SentenceTransformer(model_name, similarity_fn_name=similarity[metric])
+        self.model = SentenceTransformer(model_name, similarity_fn_name=similarity[metric], **model_options)
 
     def distance(self, left: RobustnessObject[str], right: RobustnessObject[str]) -> float:
         embeddings = self.model.encode([left.value, right.value], convert_to_tensor=True)
@@ -58,10 +58,10 @@ class TextEmbeddingDistance(Distance[RobustnessObject[str]]):
 class CrossEncoderDistance(Distance[RobustnessObject[str]]):
     """Score an ordered text pair with a single-logit CrossEncoder."""
 
-    def __init__(self, model_name: str = "cross-encoder/stsb-roberta-base", *, instruction: str | None = None) -> None:
+    def __init__(self, model_name: str = "cross-encoder/stsb-roberta-base", *, instruction: str | None = None, **model_options) -> None:
         from sentence_transformers import CrossEncoder
 
-        self.model = CrossEncoder(model_name)
+        self.model = CrossEncoder(model_name, **model_options)
         self.instruction = instruction
 
     def _predict(self, pairs: list[tuple[str, str]], **kwargs):
