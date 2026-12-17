@@ -56,6 +56,37 @@ class TextOutput(Output[str]):
         return self.text
 
 
+def _percentages(value):
+    values = value if isinstance(value, (tuple, list)) else (value,)
+    percentages = sorted({Distance.validate_distance_value(p) for p in values})
+    if not percentages or percentages[-1] > 100:
+        raise ValueError("Provide at least one exceedance percentage between 0 and 100")
+    return percentages
+
+
+def _percentage_key(value):
+    return str(value).removesuffix(".0")
+
+
+def _percentile_search(history, key, stop_reason):
+    """Take only the prefix an independent search would have evaluated."""
+    passing = None
+    count = 0
+    for count, step in enumerate(history, 1):
+        holds = step["Percentiles"][key]["Threshold_Holds"]
+        if holds is False:
+            stop_reason = "threshold_exceeded"
+            break
+        if holds:
+            passing = step
+    return {
+        "Iteration_Count": count,
+        "Stop_Reason": stop_reason,
+        "Max_Tested_Passing_Epsilon": passing["Epsilon"] if passing else None,
+        "Max_Passing_Observed_Input_Distance": passing["Max_Observed_Input_Distance"] if passing else None,
+    }
+
+
 class Tester:
     """Test a callable pipeline(text, row_data) using an injected output distance.
 
@@ -165,9 +196,8 @@ class Tester:
     def summarize(results, epsilon, threshold_check, threshold, *, input_column="input", original_input_column="Original_Input", stop_on_nan=False, max_exceedance_percentage=5):
         if threshold_check not in ("individual", "average", "percentile"):
             raise ValueError("threshold_check must be individual, average, or percentile")
-        max_exceedance_percentage = Distance.validate_distance_value(max_exceedance_percentage)
-        if max_exceedance_percentage > 100:
-            raise ValueError("max_exceedance_percentage must be between 0 and 100")
+        percentages = _percentages(max_exceedance_percentage)
+        max_exceedance_percentage = percentages[-1] if threshold_check == "percentile" else percentages[0]
         mutations = [row for row in results if row[input_column] != row[original_input_column]]
         distances = []
         for row in mutations:
@@ -182,8 +212,16 @@ class Tester:
         complete = bool(distances) and not (stop_on_nan and unavailable)
         maximum = max(distances) if complete else None
         average = math.fsum(value / len(distances) for value in distances) if complete else None
-        allowed = math.floor(len(mutations) * max_exceedance_percentage / 100)
-        percentile_delta = (sorted(distances)[-allowed - 1] if allowed < len(distances) else 0.0) if complete else None
+        distances.sort(reverse=True)
+        percentiles = {}
+        for percentage in percentages:
+            allowed = math.floor(len(mutations) * percentage / 100)
+            delta = (distances[allowed] if allowed < len(distances) else 0.0) if complete else None
+            percentiles[_percentage_key(percentage)] = {
+                "Percentile_Delta": delta,
+                "Threshold_Holds": delta <= threshold if delta is not None and threshold is not None else None,
+            }
+        percentile_delta = percentiles[_percentage_key(max_exceedance_percentage)]["Percentile_Delta"]
         checked = {"individual": maximum, "average": average, "percentile": percentile_delta}[threshold_check]
         percentile = {}
         if threshold_check == "percentile":
@@ -198,6 +236,7 @@ class Tester:
                 (float(row["Input_Distance_To_Original_Input"]) for row in mutations
                  if "Input_Distance_To_Original_Input" in row), default=None,
             ),
+            "Percentiles": percentiles,
             "Percentile_Delta": percentile_delta, "Max_Exceedance_Percentage": max_exceedance_percentage,
             "Threshold_Check": threshold_check, "Checked_Delta": checked,
             "Output_Distance_Threshold": threshold,
@@ -227,6 +266,9 @@ class Tester:
         including the single observation returned by max-delta mode.
         Percentile checks allow max_exceedance_percentage of mutated rows to
         exceed the threshold; unavailable rows stay in this row denominator.
+        Supply a list or tuple of percentages for shared observations. The
+        largest allowance controls a percentile search. Percentile_Searches
+        records each allowance's result up to its own first failure.
         wall_time_limit_hours optionally aborts an in-progress search iteration
         using SIGALRM (Unix/main thread). Only completed iterations are returned.
         Persistence callbacks run without the alarm so saved files stay intact.
@@ -236,9 +278,7 @@ class Tester:
             raise ValueError("mode must be max-delta or search-epsilon")
         if threshold_check not in ("individual", "average", "percentile") or epsilon_step not in ("double", "add-one"):
             raise ValueError("Invalid threshold_check or epsilon_step")
-        max_exceedance_percentage = Distance.validate_distance_value(max_exceedance_percentage)
-        if max_exceedance_percentage > 100:
-            raise ValueError("max_exceedance_percentage must be between 0 and 100")
+        percentages = _percentages(max_exceedance_percentage)
         if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
             raise ValueError("max_iterations must be a positive integer")
         min_epsilon = Distance.validate_distance_value(min_epsilon)
@@ -317,7 +357,7 @@ class Tester:
                     iteration_results = [cached[index] for index in selected]
                     observation = self.summarize(iteration_results, epsilon, threshold_check, output_distance_threshold,
                                                  input_column=self.input_column, original_input_column=self.original_input_column,
-                                                 stop_on_nan=stop_on_nan, max_exceedance_percentage=max_exceedance_percentage)
+                                                 stop_on_nan=stop_on_nan, max_exceedance_percentage=percentages)
             except _WallTimeLimitExceeded:
                 reason = "wall-time limit exceeded"
                 aborted_iteration = iteration
@@ -341,13 +381,14 @@ class Tester:
                     break
                 if iteration < max_iterations:
                     epsilon = Distance.validate_distance_value(epsilon * 2 if epsilon_step == "double" else epsilon + 1)
-        return {
+        summary = {
             "Mode": mode, "Generate_Mutations": generate_mutations is not None,
             "Clear_Cache_Each_Iteration": clear_cache_each_iteration,
             "Stop_On_Input_Distance_Plateau": stop_on_input_distance_plateau,
             **plateau,
             "Stop_On_NaN": stop_on_nan,
-            "Max_Exceedance_Percentage": max_exceedance_percentage,
+            "Max_Exceedance_Percentage": percentages[-1] if threshold_check == "percentile" else percentages[0],
+            "Max_Exceedance_Percentages": percentages,
             "Wall_Time_Limit_Hours": wall_time_limit_hours,
             "Aborted_Iteration": aborted_iteration,
             "Aborted_Epsilon": epsilon if aborted_iteration is not None else None,
@@ -357,3 +398,9 @@ class Tester:
             "Max_Passing_Observed_Input_Distance": passing_distance,
             "Stop_Reason": reason, "Iterations": history, "Results": results,
         }
+        if search and threshold_check == "percentile":
+            summary["Percentile_Searches"] = {
+                key: _percentile_search(history, key, reason)
+                for key in map(_percentage_key, percentages)
+            }
+        return summary

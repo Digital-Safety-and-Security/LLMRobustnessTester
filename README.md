@@ -201,6 +201,28 @@ stops at the first iteration exceeding this percentage. Exactly 5% passes, and
 distances equal to the output threshold are within it. The percentage accepts
 values from 0 to 100 and defaults to 5. The example runner exposes these as
 `--threshold-check percentile --max-exceedance-percentage 5`.
+
+To compare allowances on the same samples, pass a tuple or list to the API.
+
+```python
+result = tester.run(
+    inputs, mode="search-epsilon", output_distance_threshold=3,
+    threshold_check="percentile", max_exceedance_percentage=(5, 10),
+)
+for percentage, outcome in result["Percentile_Searches"].items():
+    print(percentage, outcome["Max_Passing_Observed_Input_Distance"],
+          outcome["Iteration_Count"], outcome["Stop_Reason"])
+```
+
+In both modes each observation's `Percentiles` maps percentage strings
+(e.g. `"5"` and `"10"`) to `Percentile_Delta` and `Threshold_Holds`.
+The shared percentile search runs until the largest allowance fails or
+another stopping condition applies. Each `Percentile_Searches` entry covers
+only the prefix through that allowance's first failure. Later observations
+cannot restore a failed search. The scalar fields describe the largest
+allowance for percentile checks and the smallest for other checks.
+Passing a single number preserves single-allowance behaviour.
+
 Repeated mutation rows count separately; baselines are excluded. Unavailable
 distances do not count as exceedances but stay in the mutated-row denominator,
 matching the reporting criterion. Thus with missing distances this is not a

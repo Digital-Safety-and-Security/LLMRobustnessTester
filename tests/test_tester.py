@@ -47,8 +47,12 @@ class TesterTests(unittest.TestCase):
                             prepared(), mode="search-epsilon", min_epsilon=2,
                             generate_mutations=generate, on_iteration=save,
                             output_distance_threshold=10, threshold_check=check,
-                            clear_cache_each_iteration=clear,
+                            clear_cache_each_iteration=clear, max_exceedance_percentage=(5, 10),
                         )
+                        if check == "percentile":
+                            for outcome in result["Percentile_Searches"].values():
+                                self.assertEqual(outcome["Stop_Reason"], "input_distance_plateau")
+                                self.assertEqual(outcome["Iteration_Count"], 2)
                         self.assertTrue(result["Stop_On_Input_Distance_Plateau"])
                         self.assertEqual(result["Stop_Reason"], "input_distance_plateau")
                         self.assertEqual(result["Plateau_Iteration"], 3)
@@ -174,8 +178,12 @@ class TesterTests(unittest.TestCase):
 
         result = Tester(lambda text, data: text, LengthDistance()).run(
             prepared(), mode="search-epsilon", output_distance_threshold=100,
+            threshold_check="percentile", max_exceedance_percentage=(5, 10),
             wall_time_limit_hours=0.02 / 3600, on_iteration=persist,
         )
+        for key in ("5", "10"):
+            self.assertEqual(result["Percentile_Searches"][key]["Stop_Reason"], "wall-time limit exceeded")
+            self.assertEqual(result["Percentile_Searches"][key]["Iteration_Count"], 1)
         self.assertEqual(saved, [1])
         self.assertEqual(result["Stop_Reason"], "wall-time limit exceeded")
         self.assertEqual(len(result["Iterations"]), 1)
@@ -213,6 +221,38 @@ class TesterTests(unittest.TestCase):
                 self.assertEqual(first["Percentile_Delta"], 9 if percentage == 0 else 2)
                 self.assertEqual(first["Max_Delta"], 9)
 
+    def test_shared_percentiles_freeze_at_first_failure_without_extra_calls(self):
+        template = prepared((1,))[0]
+        # 2/20, 2/40, 5/43 exceed. The stricter criterion would pass again at step two.
+        inputs = [
+            {**template, "input": f"changed-{step}-{i}", "Input_Distance_To_Original_Input": step,
+             "output": "xxx" if i < above else "xx"}
+            for step, count, above in ((1, 20, 2), (2, 20, 0), (4, 3, 3))
+            for i in range(count)
+        ]
+        pipeline = Mock(side_effect=lambda text, data: "" if text == "a" else data["output"])
+        tester = Tester(pipeline, LengthDistance())
+        result = tester.run(inputs, mode="search-epsilon", threshold_check="percentile",
+                            output_distance_threshold=2, max_exceedance_percentage=(10, 5))
+        self.assertEqual(pipeline.call_count, 44)
+        self.assertEqual(result["Max_Exceedance_Percentage"], 10)
+        self.assertEqual(result["Max_Exceedance_Percentages"], [5, 10])
+        first = result["Iterations"][0]["Percentiles"]
+        self.assertEqual(first["5"], {"Percentile_Delta": 3, "Threshold_Holds": False})
+        self.assertEqual(first["10"], {"Percentile_Delta": 2, "Threshold_Holds": True})
+        self.assertTrue(result["Iterations"][1]["Percentiles"]["5"]["Threshold_Holds"])
+        strict, loose = (result["Percentile_Searches"][k] for k in ("5", "10"))
+        self.assertEqual(strict["Iteration_Count"], 1)
+        self.assertIsNone(strict["Max_Tested_Passing_Epsilon"])
+        self.assertEqual(loose["Iteration_Count"], 3)
+        self.assertEqual(loose["Max_Passing_Observed_Input_Distance"], 2)
+        self.assertEqual(loose["Stop_Reason"], "threshold_exceeded")
+        for limit, reason in ((1, "iteration_limit"), (5, "dataset_limit")):
+            result = tester.run(inputs[:40], mode="search-epsilon", threshold_check="percentile",
+                                output_distance_threshold=2, max_exceedance_percentage=[5, 10], max_iterations=limit)
+            self.assertEqual(result["Percentile_Searches"]["5"]["Stop_Reason"], "threshold_exceeded")
+            self.assertEqual(result["Percentile_Searches"]["10"]["Stop_Reason"], reason)
+
     def test_percentile_summary_nan_infinity_and_boundaries(self):
         def summarize(values, **kwargs):
             results = [{"input": "a", "Original_Input": "a", "Output_Distance_To_Original_Output": 999}]
@@ -220,6 +260,12 @@ class TesterTests(unittest.TestCase):
             return Tester.summarize(results, 1, "percentile", 2, **kwargs)
 
         summary = summarize([2] * 19 + [float("inf")])
+        multi = summarize([2] * 17 + [None, 3, float("inf")], max_exceedance_percentage=(5, 10))
+        self.assertEqual(multi["Percentiles"]["5"]["Percentile_Delta"], 3)
+        self.assertEqual(multi["Percentiles"]["10"]["Percentile_Delta"], 2)
+        for invalid in ([], [5, 101], [-1, 10], [float("nan"), 10]):
+            with self.assertRaises(ValueError):
+                summarize([2], max_exceedance_percentage=invalid)
         self.assertTrue(summary["Threshold_Holds"])
         self.assertEqual(summary["Percentile_Delta"], 2)
         self.assertFalse(summarize([2] * 18 + [float("inf")] * 2)["Threshold_Holds"])
