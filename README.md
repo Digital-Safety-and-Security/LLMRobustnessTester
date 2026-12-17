@@ -218,8 +218,22 @@ For fresh sampling at every search step, supply
 `generate_mutations(epsilon, iteration)`, returning prepared rows using a
 `Mutator` or another generator. Previous observations are retained. Without a
 generator, search is limited by each original's recorded generation coverage.
-Empty generated batches are allowed: search retains its existing samples and
-continues to larger epsilon bounds, which may allow successful mutations.
+By default, once a changed input has been evaluated, the search stops before
+running the pipeline on a fresh batch that fails to increase the largest
+observed input distance. This includes an empty batch. Initial empty batches
+do not trigger the rule. A random sample can miss attainable changes, so this
+is an empirical stopping rule. Use `stop_on_input_distance_plateau=False` in
+`Tester.run()` to continue sampling at larger budgets.
+
+Each iteration reports the requested `Epsilon` and the cumulative
+`Max_Observed_Input_Distance` over changed inputs (null before any changes).
+`Max_Tested_Passing_Epsilon` and `Max_Passing_Observed_Input_Distance` give
+these values at the last passing step. The summary records the setting in
+`Stop_On_Input_Distance_Plateau`. When `Stop_Reason` is
+`input_distance_plateau`, `Plateau_Iteration`, `Plateau_Epsilon` and
+`Plateau_Batch_Max_Input_Distance` describe the skipped batch. It is excluded
+from `Iterations` and `Results` and does not trigger the callback.
+
 An optional `on_iteration(iteration, epsilon, results, observation)` callback
 can save result CSVs and add file paths to the observation; no storage format is
 imposed on model-specific results.

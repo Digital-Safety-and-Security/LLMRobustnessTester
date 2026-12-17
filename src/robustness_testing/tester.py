@@ -194,6 +194,10 @@ class Tester:
             }
         return {
             "Epsilon": epsilon, "Max_Delta": maximum, "Average_Delta": average,
+            "Max_Observed_Input_Distance": max(
+                (float(row["Input_Distance_To_Original_Input"]) for row in mutations
+                 if "Input_Distance_To_Original_Input" in row), default=None,
+            ),
             "Percentile_Delta": percentile_delta, "Max_Exceedance_Percentage": max_exceedance_percentage,
             "Threshold_Check": threshold_check, "Checked_Delta": checked,
             "Output_Distance_Threshold": threshold,
@@ -207,13 +211,16 @@ class Tester:
         self, inputs, *, mode="max-delta", epsilon=None, output_distance_threshold=None,
         threshold_check="individual", min_epsilon=1, epsilon_step="double", max_iterations=5,
         generate_mutations=None, on_iteration=None, clear_cache_each_iteration=False, stop_on_nan=False,
-        max_exceedance_percentage=5, wall_time_limit_hours=None,
+        max_exceedance_percentage=5, wall_time_limit_hours=None, stop_on_input_distance_plateau=True,
     ) -> dict:
         """Return final Results and a robustness summary over sampled mutations.
 
         generate_mutations(epsilon, iteration) returns fresh prepared rows;
         on_iteration(iteration, epsilon, results, observation) can persist them
         and add paths to the observation. Prior samples and baselines are reused.
+        By default, after observing a mutation, stop before evaluating a
+        fresh batch that does not increase the largest measured input distance.
+        Set stop_on_input_distance_plateau=False to keep sampling instead.
         A run has independent caches, including when this Tester is reused.
         NaN/None output distances are ignored unless stop_on_nan is enabled.
         Every observation includes Max_Delta, Average_Delta and Percentile_Delta,
@@ -269,7 +276,8 @@ class Tester:
         if generate_mutations is None:
             suite.extend(row for row in rows if row[self.input_column] != row[self.original_input_column])
         cached, original_outputs, history, results = {}, {}, [], []
-        passing = None
+        passing = passing_distance = None
+        plateau = {}
         aborted_iteration = None
         reason = "iteration_limit" if search else "completed"
         for iteration in range(1, (max_iterations if search else 1) + 1):
@@ -278,9 +286,6 @@ class Tester:
                 break
             try:
                 with _wall_time_limit(deadline):
-                    if clear_cache_each_iteration:
-                        cached.clear()
-                        original_outputs.clear()
                     if generate_mutations is not None:
                         fresh = list(generate_mutations(epsilon, iteration))
                         fresh = self._validate_inputs(fresh) if fresh else []
@@ -290,7 +295,21 @@ class Tester:
                                 raise ValueError("Generated inputs must preserve the original inputs and reference outputs")
                             if row["Input_Distance_Measure"] != rows[0]["Input_Distance_Measure"] or row["Input_Distance_To_Original_Input"] > epsilon:
                                 raise ValueError("Generated input distances must use the configured measure and stay within epsilon")
-                        suite.extend(row for row in fresh if row[self.input_column] != row[self.original_input_column])
+                        changed = [row for row in fresh if row[self.input_column] != row[self.original_input_column]]
+                        previous = history[-1]["Max_Observed_Input_Distance"] if history else None
+                        if stop_on_input_distance_plateau and previous is not None:
+                            batch_max = max((row["Input_Distance_To_Original_Input"] for row in changed), default=None)
+                            if batch_max is None or batch_max <= previous:
+                                reason = "input_distance_plateau"
+                                plateau = {
+                                    "Plateau_Iteration": iteration, "Plateau_Epsilon": epsilon,
+                                    "Plateau_Batch_Max_Input_Distance": batch_max,
+                                }
+                                break
+                        suite.extend(changed)
+                    if clear_cache_each_iteration:
+                        cached.clear()
+                        original_outputs.clear()
                     selected = [index for index, row in enumerate(suite) if row["Input_Distance_To_Original_Input"] <= epsilon]
                     pending = [index for index in selected if index not in cached]
                     if pending:
@@ -307,9 +326,10 @@ class Tester:
             if on_iteration is not None:
                 on_iteration(iteration, epsilon, results, observation)
             history.append(observation)
+            if search and observation["Threshold_Holds"]:
+                passing = epsilon
+                passing_distance = observation["Max_Observed_Input_Distance"]
             if deadline is not None and time.monotonic() >= deadline:
-                if observation["Threshold_Holds"]:
-                    passing = epsilon
                 reason = "wall-time limit exceeded"
                 break
             if observation["Checked_Delta"] is None and (not search or (stop_on_nan and observation["Unavailable_Output_Distances"])):
@@ -319,13 +339,13 @@ class Tester:
                 if observation["Threshold_Holds"] is False:
                     reason = "threshold_exceeded"
                     break
-                if observation["Threshold_Holds"]:
-                    passing = epsilon
                 if iteration < max_iterations:
                     epsilon = Distance.validate_distance_value(epsilon * 2 if epsilon_step == "double" else epsilon + 1)
         return {
             "Mode": mode, "Generate_Mutations": generate_mutations is not None,
             "Clear_Cache_Each_Iteration": clear_cache_each_iteration,
+            "Stop_On_Input_Distance_Plateau": stop_on_input_distance_plateau,
+            **plateau,
             "Stop_On_NaN": stop_on_nan,
             "Max_Exceedance_Percentage": max_exceedance_percentage,
             "Wall_Time_Limit_Hours": wall_time_limit_hours,
@@ -334,5 +354,6 @@ class Tester:
             "Input_Distance_Measure": rows[0]["Input_Distance_Measure"],
             "Output_Distance_Measure": type(self.output_distance).__name__,
             "Prepared_Input_Coverage_Limit": coverage, "Max_Tested_Passing_Epsilon": passing,
+            "Max_Passing_Observed_Input_Distance": passing_distance,
             "Stop_Reason": reason, "Iterations": history, "Results": results,
         }

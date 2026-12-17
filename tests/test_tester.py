@@ -35,6 +35,45 @@ def prepared(distances=(1, 2, 4), original="a", limit=4):
 
 
 class TesterTests(unittest.TestCase):
+    def test_plateau_skips_translation_and_preserves_last_evaluated_suite(self):
+        for check in ("individual", "average", "percentile"):
+            for clear in (False, True):
+                for last in ((3,), (2,), ()):
+                    with self.subTest(check=check, clear=clear, last=last):
+                        pipeline = Mock(side_effect=lambda text, row: text)
+                        generate = Mock(side_effect=[prepared((2,)), prepared((3,)), prepared(last)])
+                        save = Mock()
+                        result = Tester(pipeline, LengthDistance()).run(
+                            prepared(), mode="search-epsilon", min_epsilon=2,
+                            generate_mutations=generate, on_iteration=save,
+                            output_distance_threshold=10, threshold_check=check,
+                            clear_cache_each_iteration=clear,
+                        )
+                        self.assertTrue(result["Stop_On_Input_Distance_Plateau"])
+                        self.assertEqual(result["Stop_Reason"], "input_distance_plateau")
+                        self.assertEqual(result["Plateau_Iteration"], 3)
+                        self.assertEqual(result["Plateau_Epsilon"], 8)
+                        self.assertEqual(result["Plateau_Batch_Max_Input_Distance"], max(last, default=None))
+                        self.assertEqual(result["Max_Tested_Passing_Epsilon"], 4)
+                        self.assertEqual(result["Max_Passing_Observed_Input_Distance"], 3)
+                        self.assertEqual([i["Max_Observed_Input_Distance"] for i in result["Iterations"]], [2, 3])
+                        self.assertEqual(len(result["Results"]), 3)
+                        self.assertEqual(generate.call_count, 3)
+                        self.assertEqual(save.call_count, 2)
+                        self.assertEqual(pipeline.call_count, 5 if clear else 3)
+
+    def test_plateau_opt_out_keeps_sampling_and_reports_cumulative_maximum(self):
+        result = Tester(lambda text, row: text, LengthDistance()).run(
+            prepared(), mode="search-epsilon", min_epsilon=2, epsilon_step="add-one",
+            generate_mutations=Mock(side_effect=[prepared((2,)), prepared((1,)), prepared((4,))]),
+            stop_on_input_distance_plateau=False, output_distance_threshold=3,
+        )
+        self.assertFalse(result["Stop_On_Input_Distance_Plateau"])
+        self.assertEqual(result["Stop_Reason"], "threshold_exceeded")
+        self.assertEqual([i["Max_Observed_Input_Distance"] for i in result["Iterations"]], [2, 2, 4])
+        self.assertEqual(result["Max_Tested_Passing_Epsilon"], 3)
+        self.assertEqual(result["Max_Passing_Observed_Input_Distance"], 2)
+
     def test_search_continues_after_empty_generated_rounds(self):
         for later_mutation in (False, True):
             with self.subTest(later_mutation=later_mutation):
@@ -260,6 +299,7 @@ class TesterTests(unittest.TestCase):
         result = Tester(lambda text, data: text, NanDistance()).run(
             prepared((1,)), mode="search-epsilon", output_distance_threshold=2,
             generate_mutations=lambda epsilon, iteration: prepared((1,)), max_iterations=3,
+            stop_on_input_distance_plateau=False,
         )
         self.assertEqual(len(result["Iterations"]), 3)
         self.assertEqual(result["Stop_Reason"], "iteration_limit")
